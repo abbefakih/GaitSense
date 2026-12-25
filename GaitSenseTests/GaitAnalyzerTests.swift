@@ -62,6 +62,41 @@ final class GaitAnalyzerTests: XCTestCase {
         XCTAssertEqual(result.rejectedCount, 1)
     }
 
+    func testElevationMedianFilterSuppressesIsolatedGPSAltitudeSpike() {
+        let start = Date()
+        let altitudes = [50.0, 50.2, 54.0, 50.1, 50.0]
+        let route = altitudes.enumerated().map { index, altitude in
+            RouteSample(timestamp: start.addingTimeInterval(Double(index) * 10),
+                        latitude: 59.33 + Double(index) * 0.00001,
+                        longitude: 18.06,
+                        altitude: altitude,
+                        horizontalAccuracy: 5,
+                        verticalAccuracy: 5,
+                        speed: 0.2)
+        }
+
+        let result = RouteElevationAnalysis.gainAndLoss(from: route)
+        XCTAssertLessThan(result.gain, 2.0)
+        XCTAssertLessThan(result.loss, 2.0)
+    }
+
+    func testRelativeElevationProfileStartsAtZero() {
+        let start = Date()
+        let route = (0..<5).map { index in
+            RouteSample(timestamp: start.addingTimeInterval(Double(index) * 10),
+                        latitude: 59.33 + Double(index) * 0.00001,
+                        longitude: 18.06,
+                        altitude: 40.0 + Double(index),
+                        horizontalAccuracy: 5,
+                        verticalAccuracy: 5,
+                        speed: 0.2)
+        }
+
+        let profile = RouteElevationAnalysis.profile(from: route)
+        XCTAssertEqual(profile.first?.relativeAltitude ?? -999, 0, accuracy: 0.001)
+        XCTAssertEqual(profile.count, 5)
+    }
+
     func testTerrainSegmentsIncludeMotionDerivedMetricsWhenEventsExist() {
         let start = Date()
         let route = (0..<5).map { index in

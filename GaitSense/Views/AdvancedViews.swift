@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import Charts
 import MapKit
+import Foundation
 
 struct RouteExplorerView: View {
     @ObservedObject private var themeStore = GaitThemeStore.shared
@@ -200,6 +201,11 @@ struct AnalyticsLabView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var chartHeight: CGFloat { verticalSizeClass == .compact ? 145 : 190 }
     @Query(sort: \WalkingSession.startedAt, order: .forward) private var sessions: [WalkingSession]
+    @State private var selectedSpeedWalk: String?
+    @State private var selectedRegularityWalk: String?
+    @State private var selectedElevationWalk: String?
+    @State private var selectedScatterDistance: Double?
+    @State private var selectedWeek: Date?
     private var usable: [WalkingSession] { sessions.filter { $0.stepCount > 0 || $0.distanceMeters > 0 } }
 
     var body: some View {
@@ -232,6 +238,24 @@ struct AnalyticsLabView: View {
                         }
                         .frame(height: chartHeight)
                         .chartYAxisLabel("km")
+                        .chartXSelection(value: $selectedWeek)
+                        if let selectedWeek,
+                           let selected = weeklySummaries.min(by: {
+                               abs($0.weekStart.timeIntervalSince(selectedWeek)) <
+                               abs($1.weekStart.timeIntervalSince(selectedWeek))
+                           }) {
+                            HStack {
+                                Text(selected.weekStart.formatted(.dateTime.day().month()))
+                                    .font(.caption.bold()).foregroundStyle(GaitTheme.primaryText)
+                                Spacer()
+                                Text(String(format: "%.2f km", selected.distanceKilometers))
+                                    .font(.caption.bold().monospacedDigit()).foregroundStyle(GaitTheme.mint)
+                            }
+                            .padding(10)
+                            .background(GaitTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
+                        } else {
+                            chartTapHint
+                        }
                     }
                     chartCard("Cadence over time", detail: "Steps per minute · per saved walk") {
                         Chart(usable) { s in
@@ -241,37 +265,99 @@ struct AnalyticsLabView: View {
                                 .foregroundStyle(GaitTheme.cyan)
                         }.frame(height: chartHeight).chartYAxisLabel("steps/min")
                     }
-                    chartCard("Walking speed", detail: "Average meters per second") {
-                        Chart(usable) { s in
-                            BarMark(x: .value("Date", s.startedAt, unit: .day),
-                                    y: .value("Speed", s.averageSpeed))
-                                .foregroundStyle(GaitTheme.cyan.gradient).cornerRadius(5)
-                        }.frame(height: verticalSizeClass == .compact ? 135 : 175).chartYAxisLabel("m/s")
+                    chartCard("Walking speed by session", detail: "Average speed for each saved walk · m/s") {
+                        Chart(Array(usable.enumerated()), id: \.element.id) { item in
+                            BarMark(
+                                x: .value("Walk", "Walk \(item.offset + 1)"),
+                                y: .value("Speed", item.element.averageSpeed)
+                            )
+                            .foregroundStyle(GaitTheme.cyan.gradient)
+                            .cornerRadius(5)
+                        }
+                        .frame(height: chartHeight)
+                        .chartYAxisLabel("m/s")
+                        .chartLegend(.hidden)
+                        .chartXSelection(value: $selectedSpeedWalk)
+                        if let selectedSpeedWalk,
+                           let index = walkIndex(selectedSpeedWalk),
+                           usable.indices.contains(index) {
+                            selectedWalkDetail(usable[index], label: selectedSpeedWalk,
+                                               primary: "Average speed", value: String(format: "%.2f m/s", usable[index].averageSpeed))
+                        } else {
+                            chartTapHint
+                        }
                     }
-                    chartCard("Step regularity", detail: "Coefficient of variation · lower means more even intervals") {
-                        Chart(usable.filter { $0.stepIntervalCV > 0 }) { s in
-                            LineMark(x: .value("Date", s.startedAt), y: .value("CV", s.stepIntervalCV))
-                                .foregroundStyle(GaitTheme.amber).interpolationMethod(.catmullRom)
-                            PointMark(x: .value("Date", s.startedAt), y: .value("CV", s.stepIntervalCV))
-                                .foregroundStyle(GaitTheme.amber)
-                        }.frame(height: verticalSizeClass == .compact ? 135 : 175).chartYAxisLabel("CV %")
+                    chartCard("Step regularity by session", detail: "Step-interval coefficient of variation · lower values indicate more consistent timing") {
+                        let regularitySessions = usable.filter { $0.stepIntervalCV > 0 }
+                        Chart(Array(regularitySessions.enumerated()), id: \.element.id) { item in
+                            BarMark(
+                                x: .value("Walk", "Walk \(item.offset + 1)"),
+                                y: .value("CV", item.element.stepIntervalCV)
+                            )
+                            .foregroundStyle(GaitTheme.amber.gradient)
+                            .cornerRadius(5)
+                        }
+                        .frame(height: chartHeight)
+                        .chartYAxisLabel("CV · %")
+                        .chartLegend(.hidden)
+                        .chartXSelection(value: $selectedRegularityWalk)
+                        if let selectedRegularityWalk,
+                           let index = walkIndex(selectedRegularityWalk) {
+                            let regularitySessions = usable.filter { $0.stepIntervalCV > 0 }
+                            if regularitySessions.indices.contains(index) {
+                                selectedWalkDetail(regularitySessions[index], label: selectedRegularityWalk,
+                                                   primary: "Step interval CV", value: String(format: "%.1f%%", regularitySessions[index].stepIntervalCV))
+                            }
+                        } else {
+                            chartTapHint
+                        }
                     }
-                    chartCard("Elevation gain", detail: "Positive elevation change per walk") {
-                        Chart(usable) { s in
-                            BarMark(x: .value("Date", s.startedAt, unit: .day),
-                                    y: .value("Elevation", s.elevationGain))
-                                .foregroundStyle(GaitTheme.mint.gradient).cornerRadius(5)
-                        }.frame(height: verticalSizeClass == .compact ? 135 : 175).chartYAxisLabel("meters")
+                    chartCard("Elevation gain by session", detail: "Positive elevation change recorded during each saved walk · meters") {
+                        Chart(Array(usable.enumerated()), id: \.element.id) { item in
+                            BarMark(
+                                x: .value("Walk", "Walk \(item.offset + 1)"),
+                                y: .value("Elevation", item.element.elevationGain)
+                            )
+                            .foregroundStyle(GaitTheme.mint.gradient)
+                            .cornerRadius(5)
+                        }
+                        .frame(height: chartHeight)
+                        .chartYAxisLabel("meters")
+                        .chartLegend(.hidden)
+                        .chartXSelection(value: $selectedElevationWalk)
+                        if let selectedElevationWalk,
+                           let index = walkIndex(selectedElevationWalk),
+                           usable.indices.contains(index) {
+                            selectedWalkDetail(usable[index], label: selectedElevationWalk,
+                                               primary: "Elevation gain", value: String(format: "%.1f m", usable[index].elevationGain))
+                        } else {
+                            chartTapHint
+                        }
                     }
                     chartCard("Distance vs. cadence", detail: "Each point represents one saved walk") {
-                        Chart(usable) { s in
-                            PointMark(x: .value("Distance", s.distanceMeters / 1000),
-                                      y: .value("Cadence", s.cadence))
+                        Chart(Array(usable.enumerated()), id: \.element.id) { item in
+                            PointMark(x: .value("Distance", item.element.distanceMeters / 1000),
+                                      y: .value("Cadence", item.element.cadence))
                                 .foregroundStyle(GaitTheme.cyan)
-                                .symbolSize(70)
+                                .symbolSize(90)
+                                .annotation(position: .top, spacing: 5) {
+                                    Text("W\\(item.offset + 1)")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(GaitTheme.primaryText)
+                                }
                         }.frame(height: chartHeight)
                             .chartXAxisLabel("Distance · km")
                             .chartYAxisLabel("Steps/min")
+                            .chartXSelection(value: $selectedScatterDistance)
+                        if let selectedScatterDistance,
+                           let selected = usable.min(by: { abs($0.distanceMeters / 1000 - selectedScatterDistance) < abs($1.distanceMeters / 1000 - selectedScatterDistance) }) {
+                            selectedWalkDetail(selected,
+                                               label: "Selected walk",
+                                               primary: "Distance · cadence",
+                                               value: String(format: "%.2f km · %.0f steps/min", selected.distanceMeters / 1000, selected.cadence))
+                        } else {
+                            chartTapHint
+                        }
                     }
                     chartCard("Terrain distribution", detail: "Distance classified by estimated route grade") {
                         let totals = terrainTotals
@@ -280,11 +366,39 @@ struct AnalyticsLabView: View {
                                                    description: Text("Terrain needs a route with reliable altitude readings. A walk without GPS or altitude data is still saved; it is not classified as flat terrain."))
                                 .frame(height: 130)
                         } else {
-                            Chart(totals) { item in
-                                SectorMark(angle: .value("Distance", item.distance),
-                                           innerRadius: .ratio(0.58), angularInset: 3)
-                                    .foregroundStyle(by: .value("Terrain", item.name))
-                            }.frame(height: chartHeight)
+                            let totalDistance = totals.reduce(0) { $0 + $1.distance }
+                            VStack(spacing: 12) {
+                                Chart(totals) { item in
+                                    SectorMark(angle: .value("Distance", item.distance),
+                                               innerRadius: .ratio(0.62), angularInset: 3)
+                                        .foregroundStyle(by: .value("Terrain", item.name))
+                                        .annotation(position: .overlay) {
+                                            Text(String(format: "%.0f%%", item.distance / totalDistance * 100))
+                                                .font(.caption2.bold()).foregroundStyle(.white)
+                                                .shadow(color: .black.opacity(0.55), radius: 2)
+                                        }
+                                }
+                                .frame(height: chartHeight)
+                                .chartForegroundStyleScale([
+                                    "Flat": GaitTheme.cyan,
+                                    "Uphill": GaitTheme.mint,
+                                    "Downhill": GaitTheme.amber,
+                                    "Unknown": GaitTheme.muted
+                                ])
+                                VStack(spacing: 8) {
+                                    ForEach(totals) { item in
+                                        HStack {
+                                            Circle().fill(terrainColor(item.name)).frame(width: 8, height: 8)
+                                            Text(item.name).font(.caption).foregroundStyle(GaitTheme.muted)
+                                            Spacer()
+                                            Text(String(format: "%.0f%%", item.distance / totalDistance * 100))
+                                                .font(.caption.bold().monospacedDigit()).foregroundStyle(GaitTheme.primaryText)
+                                            Text(String(format: "%.0f m", item.distance))
+                                                .font(.caption2.monospacedDigit()).foregroundStyle(GaitTheme.muted)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Text("Analysis note: step length is estimated as distance divided by steps. Step-interval CV is an exploratory regularity measure, not a clinical stability score.")
@@ -297,6 +411,48 @@ struct AnalyticsLabView: View {
             .background(GaitTheme.background.ignoresSafeArea())
             .navigationTitle("Insights").navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    private var chartTapHint: some View {
+        Label("Tap a bar or point to inspect that walk’s exact values.", systemImage: "hand.tap")
+            .font(.caption).foregroundStyle(GaitTheme.muted)
+            .padding(.top, 2)
+    }
+
+    private func walkIndex(_ label: String) -> Int? {
+        guard label.hasPrefix("Walk "),
+              let number = Int(label.replacingOccurrences(of: "Walk ", with: "")),
+              number > 0 else { return nil }
+        return number - 1
+    }
+
+    private func selectedWalkDetail(_ session: WalkingSession, label: String,
+                                    primary: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label(label, systemImage: "figure.walk")
+                    .font(.subheadline.bold()).foregroundStyle(GaitTheme.mint)
+                Spacer()
+                Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2).foregroundStyle(GaitTheme.muted)
+            }
+            HStack {
+                detailValue("Distance", String(format: "%.2f km", session.distanceMeters / 1000))
+                detailValue("Steps", session.stepCount.formatted())
+                detailValue(primary, value)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GaitTheme.elevated, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func detailValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption2).foregroundStyle(GaitTheme.muted)
+            Text(value).font(.caption.bold().monospacedDigit()).foregroundStyle(GaitTheme.primaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var currentPeriod: [WalkingSession] {
@@ -371,6 +527,15 @@ struct AnalyticsLabView: View {
         return values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 
+    private func terrainColor(_ name: String) -> Color {
+        switch name {
+        case "Flat": return GaitTheme.cyan
+        case "Uphill": return GaitTheme.mint
+        case "Downhill": return GaitTheme.amber
+        default: return GaitTheme.muted
+        }
+    }
+
     private var terrainTotals: [TerrainTotal] {
         let segments = usable.flatMap(\.terrainSegments)
         return TerrainType.allCases.compactMap { type in
@@ -429,29 +594,54 @@ struct SessionReportDetailView: View {
                         }
                     }
                 }
-                chart("Elevation profile", subtitle: "GPS altitude · filtered samples") {
-                    Chart {
-                        ForEach(Array(session.route.enumerated()), id: \.offset) { index, point in
-                            AreaMark(x: .value("Sample", index), y: .value("Altitude", point.altitude))
-                                .foregroundStyle(GaitTheme.mint.opacity(0.16))
-                            LineMark(x: .value("Sample", index), y: .value("Altitude", point.altitude))
-                                .foregroundStyle(GaitTheme.mint)
+                chart("Elevation profile", subtitle: "Relative GPS altitude · median filtered · start = 0 m") {
+                    let elevationPoints = RouteElevationAnalysis.profile(from: session.route)
+                    if elevationPoints.count >= 3 {
+                        Chart {
+                            RuleMark(y: .value("Start level", 0))
+                                .foregroundStyle(GaitTheme.muted.opacity(0.65))
+                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            ForEach(elevationPoints) { point in
+                                AreaMark(x: .value("Sample", point.id),
+                                         y: .value("Relative altitude", point.relativeAltitude))
+                                    .foregroundStyle(GaitTheme.mint.opacity(0.16))
+                                LineMark(x: .value("Sample", point.id),
+                                         y: .value("Relative altitude", point.relativeAltitude))
+                                    .foregroundStyle(GaitTheme.mint)
+                            }
                         }
-                    }.frame(height: verticalSizeClass == .compact ? 130 : 180).chartYAxisLabel("m")
+                        .frame(height: verticalSizeClass == .compact ? 130 : 180)
+                        .chartYAxisLabel("m from start")
+                    } else {
+                        Text("Not enough accurate altitude samples for a reliable profile.")
+                            .font(.caption).foregroundStyle(GaitTheme.muted)
+                            .frame(height: 90)
+                    }
                 }
-                chart("Speed along route", subtitle: "GPS speed samples") {
-                    Chart {
-                        ForEach(Array(session.route.enumerated()), id: \.offset) { index, point in
-                            LineMark(x: .value("Sample", index), y: .value("Speed", max(0, point.speed)))
-                                .foregroundStyle(GaitTheme.cyan)
+                chart("Speed along route", subtitle: "Valid GPS speed samples · gaps are omitted") {
+                    let validSpeeds = session.route.enumerated().filter {
+                        $0.element.speed.isFinite && $0.element.speed >= 0 && $0.element.speed <= 8
+                    }
+                    if validSpeeds.count >= 2 {
+                        Chart {
+                            ForEach(validSpeeds, id: \.offset) { index, point in
+                                LineMark(x: .value("Sample", index), y: .value("Speed", point.speed))
+                                    .foregroundStyle(GaitTheme.cyan)
+                            }
                         }
-                    }.frame(height: verticalSizeClass == .compact ? 120 : 160).chartYAxisLabel("m/s")
+                        .frame(height: verticalSizeClass == .compact ? 120 : 160)
+                        .chartYAxisLabel("m/s")
+                    } else {
+                        Text("Not enough valid GPS speed samples.")
+                            .font(.caption).foregroundStyle(GaitTheme.muted)
+                            .frame(height: 90)
+                    }
                 }
                 GlassCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Data quality").font(.headline).foregroundStyle(GaitTheme.primaryText)
                         Text(session.dataQuality).font(.subheadline).foregroundStyle(GaitTheme.muted)
-                        Text("Duration: \(Int(session.durationSeconds / 60)) min · GPS points: \(session.route.count) · Step interval CV: \(String(format: "%.1f", session.stepIntervalCV))%")
+                        Text("Duration: \(Int(session.durationSeconds / 60)) min · GPS points: \(session.route.count) · Step interval CV: \(session.stepIntervalCV > 0 ? String(format: "%.1f%%", session.stepIntervalCV) : "Unavailable")")
                             .font(.caption).foregroundStyle(GaitTheme.muted)
                     }
                 }

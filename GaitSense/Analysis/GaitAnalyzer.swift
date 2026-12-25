@@ -24,22 +24,9 @@ struct GaitAnalyzer {
         let validRoute = routeValidation.samples
         let fraction = routeValidation.acceptedFraction
 
-        let altitudeSamples = validRoute.filter {
-            $0.verticalAccuracy.isFinite &&
-            $0.verticalAccuracy > 0 &&
-            $0.verticalAccuracy <= 50
-        }
-        var gain = 0.0
-        var loss = 0.0
-        if altitudeSamples.count > 1 {
-            for pair in zip(altitudeSamples, altitudeSamples.dropFirst()) {
-                let delta = pair.1.altitude - pair.0.altitude
-                // Ignore small altitude fluctuations likely caused by sensor noise.
-                if abs(delta) >= 1.5 {
-                    if delta > 0 { gain += delta } else { loss += abs(delta) }
-                }
-            }
-        }
+        let elevation = RouteElevationAnalysis.gainAndLoss(from: validRoute)
+        let gain = elevation.gain
+        let loss = elevation.loss
 
         let speed = safeDuration > 0 ? safeDistance / safeDuration : 0
         let stepLength = safeSteps > 0 ? safeDistance / Double(safeSteps) : 0
@@ -109,9 +96,9 @@ struct GaitAnalyzer {
         guard clean.count >= 5 else { return clean }
 
         let sorted = clean.sorted()
-        let median = sorted[sorted.count / 2]
+        let median = RouteElevationAnalysis.median(sorted)
         let deviations = sorted.map { abs($0 - median) }.sorted()
-        let mad = deviations[deviations.count / 2]
+        let mad = RouteElevationAnalysis.median(deviations)
         guard mad > 0 else { return clean }
 
         let robustSpread = 1.4826 * mad
@@ -121,25 +108,29 @@ struct GaitAnalyzer {
     }
 
     private static func grade(route: [RouteSample]) -> Double {
-        guard route.count > 1 else { return 0 }
+        let usableRoute = route.filter {
+            $0.verticalAccuracy.isFinite &&
+            $0.verticalAccuracy > 0 &&
+            $0.verticalAccuracy <= RouteElevationAnalysis.maximumVerticalAccuracy
+        }.sorted { $0.timestamp < $1.timestamp }
+        let profile = RouteElevationAnalysis.profile(from: usableRoute)
+        guard profile.count > 1, profile.count == usableRoute.count else { return 0 }
+
         var grades: [Double] = []
-
-        for (first, second) in zip(route, route.dropFirst()) {
-            guard first.verticalAccuracy > 0, first.verticalAccuracy <= 50,
-                  second.verticalAccuracy > 0, second.verticalAccuracy <= 50 else { continue }
-
+        for index in 0..<(profile.count - 1) {
+            let first = usableRoute[index]
+            let second = usableRoute[index + 1]
             let a = CLLocation(latitude: first.latitude, longitude: first.longitude)
             let b = CLLocation(latitude: second.latitude, longitude: second.longitude)
             let horizontal = a.distance(from: b)
-            let vertical = second.altitude - first.altitude
+            let vertical = profile[index + 1].altitude - profile[index].altitude
 
             guard horizontal >= 3, horizontal <= 30, vertical.isFinite else { continue }
             let grade = vertical / horizontal * 100
-            // Exclude extreme single-segment values that are almost certainly GPS altitude noise.
             if grade.isFinite && abs(grade) <= 25 { grades.append(grade) }
         }
 
         guard !grades.isEmpty else { return 0 }
-        return DescriptiveStatistics(grades).median
+        return RouteElevationAnalysis.median(grades)
     }
 }

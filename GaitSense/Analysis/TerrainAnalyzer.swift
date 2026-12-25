@@ -20,7 +20,7 @@ struct TerrainAnalyzer {
                   slice.allSatisfy({
                       $0.verticalAccuracy.isFinite &&
                       $0.verticalAccuracy > 0 &&
-                      $0.verticalAccuracy <= 50
+                      $0.verticalAccuracy <= RouteElevationAnalysis.maximumVerticalAccuracy
                   }) else { continue }
 
             let pathDistance = zip(slice, slice.dropFirst()).reduce(0.0) { total, pair in
@@ -30,7 +30,10 @@ struct TerrainAnalyzer {
             }
             guard pathDistance >= 8 else { continue }
 
-            let grade = (last.altitude - first.altitude) / pathDistance * 100
+            let elevationProfile = RouteElevationAnalysis.profile(from: slice)
+            guard let firstElevation = elevationProfile.first,
+                  let lastElevation = elevationProfile.last else { continue }
+            let grade = (lastElevation.altitude - firstElevation.altitude) / pathDistance * 100
             guard grade.isFinite, abs(grade) <= 25 else { continue }
 
             let classification: TerrainType

@@ -62,10 +62,6 @@ struct LiveSessionView: View {
                                           value: viewModel.latestMetrics.stepIntervalCV > 0
                                             ? String(format: "%.1f", viewModel.latestMetrics.stepIntervalCV) : "—",
                                           unit: "CV % · exploratory", symbol: "waveform.path")
-                            MetricReadout(title: "Gait symmetry",
-                                          value: "N/A",
-                                          unit: "Requires left/right sensors", symbol: "figure.walk.motion",
-                                          tint: GaitTheme.amber)
                         }
                     }
 
@@ -93,74 +89,43 @@ struct LiveSessionView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Opens saved walking sessions where you can review or delete individual recordings.")
-                    Text("Symmetry is intentionally marked unavailable: a single phone cannot independently measure left- and right-leg timing. GaitSense reports step regularity instead of presenting a misleading symmetry score.")
                         .font(.caption2).foregroundStyle(GaitTheme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     GlassCard {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeading(title: "Route intelligence", subtitle: "GPS route preview · optional location data")
-                            if viewModel.location.route.count > 1 {
-                                Map {
-                                    let coordinates = viewModel.location.route.map(\.coordinate)
+                            Map {
+                                let coordinates = viewModel.location.route.map(\.coordinate)
+                                if coordinates.count > 1 {
                                     MapPolyline(coordinates: coordinates).stroke(GaitTheme.mint, lineWidth: 5)
-                                    if let first = coordinates.first { Marker("Start", coordinate: first).tint(.green) }
-                                    if let last = coordinates.last { Marker("Latest", coordinate: last).tint(.orange) }
-                                    ForEach(viewModel.pauseEvents) { pause in
-                                        Annotation("Pause", coordinate: pause.coordinate) {
-                                            Image(systemName: "pause.fill")
-                                                .font(.caption.bold()).foregroundStyle(.black)
-                                                .padding(8).background(GaitTheme.amber, in: Circle())
-                                        }
-                                    }
-                                }.frame(height: verticalSizeClass == .compact ? 160 : 220).clipShape(RoundedRectangle(cornerRadius: 16))
-                            } else {
-                                VStack(spacing: 8) {
-                                    Image(systemName: "map").font(.title2).foregroundStyle(GaitTheme.muted)
-                                    Text("Route tracking is optional").font(.subheadline.bold()).foregroundStyle(GaitTheme.primaryText)
-                                    Text("Your walk is still recorded without GPS. Enable location to add a route and terrain analysis.")
-                                        .font(.caption).foregroundStyle(GaitTheme.muted).multilineTextAlignment(.center)
-                                    if viewModel.location.authorizationStatus == .authorizedWhenInUse {
-                                        Button {
-                                            viewModel.location.requestAlwaysPermission()
-                                        } label: {
-                                            Label("Enable background route tracking", systemImage: "location.fill")
-                                                .font(.caption.bold())
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .tint(GaitTheme.mint)
-                                        Text("For walks that continue with the screen locked, iOS may ask you to upgrade location access to Always.")
-                                            .font(.caption2).foregroundStyle(GaitTheme.muted)
-                                    }
-                                    if viewModel.location.authorizationStatus == .notDetermined ||
-                                        viewModel.location.authorizationStatus == .denied ||
-                                        viewModel.location.authorizationStatus == .restricted {
-                                        Button {
-                                            if viewModel.location.authorizationStatus == .denied ||
-                                                viewModel.location.authorizationStatus == .restricted {
-                                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                                    UIApplication.shared.open(url)
-                                                }
-                                            } else {
-                                                viewModel.location.requestPermission()
-                                            }
-                                        } label: {
-                                            Label(
-                                                viewModel.location.authorizationStatus == .denied ||
-                                                viewModel.location.authorizationStatus == .restricted
-                                                    ? "Open iPhone Settings" : "Enable route tracking",
-                                                systemImage: "location"
-                                            )
-                                            .font(.caption.bold())
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .tint(GaitTheme.mint)
+                                }
+                                if let first = coordinates.first {
+                                    Marker("Start", coordinate: first).tint(.green)
+                                }
+                                if let last = coordinates.last, coordinates.count > 1 {
+                                    Marker("Latest", coordinate: last).tint(.orange)
+                                }
+                                ForEach(viewModel.pauseEvents) { pause in
+                                    Annotation("Pause", coordinate: pause.coordinate) {
+                                        Image(systemName: "pause.fill")
+                                            .font(.caption.bold()).foregroundStyle(.black)
+                                            .padding(8).background(GaitTheme.amber, in: Circle())
                                     }
                                 }
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 150)
-                                .padding(12)
-                                .background(GaitTheme.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
+                            }
+                            .mapStyle(.standard(elevation: .realistic))
+                            .frame(height: verticalSizeClass == .compact ? 160 : 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .overlay(alignment: .bottomLeading) {
+                                if viewModel.location.route.count < 2 {
+                                    Label(viewModel.isRecording ? "Waiting for GPS route…" : "Map preview · route appears when recording",
+                                          systemImage: "location")
+                                        .font(.caption.bold())
+                                        .padding(9)
+                                        .background(.ultraThinMaterial, in: Capsule())
+                                        .padding(10)
+                                }
                             }
                             Text(gpsStatusSummary)
                                 .font(.caption2).foregroundStyle(GaitTheme.muted)
