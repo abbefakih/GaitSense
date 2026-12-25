@@ -23,7 +23,6 @@ final class HealthKitService: ObservableObject {
         [
             (.walkingSpeed, .meter().unitDivided(by: .second()), "Walking speed", "m/s"),
             (.walkingStepLength, .meter(), "Step length", "m"),
-            (.walkingAsymmetryPercentage, .percent(), "Walking asymmetry", "%"),
             (.walkingDoubleSupportPercentage, .percent(), "Double support", "%")
         ]
     }

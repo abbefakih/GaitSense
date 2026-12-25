@@ -31,7 +31,7 @@ final class SessionViewModel: ObservableObject {
     private var stationaryThreshold: TimeInterval = 30
     private var speedThreshold: Double = 0.5
     private var hasDetectedMovement = false
-    private let maximumStationaryGPSAge: TimeInterval = 15
+    private let maximumStationaryGPSAge: TimeInterval = 45
     private var currentPauseCoordinate: CLLocationCoordinate2D?
 
     var isRecording: Bool { state == .recording }
@@ -72,7 +72,7 @@ final class SessionViewModel: ObservableObject {
             latestMetrics = GaitMetrics()
             terrainSegments = []
             if activeMode == .autoFinish {
-                statusMessage = "Auto-finish after \(Int(stationaryThreshold)) seconds of confirmed stillness"
+                statusMessage = "Auto-finish needs fresh GPS and confirmed movement first; saves after \(Int(stationaryThreshold)) seconds of stillness"
             } else {
                 statusMessage = location.lastError ?? "Recording motion and activity data"
             }
@@ -169,8 +169,12 @@ final class SessionViewModel: ObservableObject {
         refreshMetrics()
 
         if activeMode == .autoFinish,
+           hasDetectedMovement,
            let stationarySince,
            now.timeIntervalSince(stationarySince) >= stationaryThreshold {
+            // Stop only after movement has first been confirmed and a fresh GPS
+            // stream continues to support the stillness decision. If GPS becomes
+            // unavailable/stale, evaluateMovement clears the countdown instead.
             stop(context: modelContext)
         }
     }
